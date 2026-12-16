@@ -54,7 +54,7 @@ jobs:
           if (Get-Command winget -ErrorAction SilentlyContinue) {
             winget settings --enable LocalManifestFiles
             if ($LASTEXITCODE) { throw 'local manifests unavailable' }
-            winget install --manifest manifests/a/AKStudio/KafDesk/0.6.7 --architecture $arch --source winget --silent --accept-source-agreements --accept-package-agreements --disable-interactivity
+            winget install --manifest manifests/a/AKStudio/KafDesk/0.6.7 --architecture $arch --silent --accept-source-agreements --accept-package-agreements --disable-interactivity
             if ($LASTEXITCODE) { throw "WinGet installation failed $LASTEXITCODE" }
             CheckVersion '0.6.7'
           }
