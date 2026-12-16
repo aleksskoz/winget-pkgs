@@ -1,0 +1,56 @@
+name: KafDesk Windows installer QA
+on: [push]
+permissions:
+  contents: read
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            arch: x64
+          - os: windows-11-arm
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (!(Get-Command winget -ErrorAction SilentlyContinue)) {
+            Install-Module Microsoft.WinGet.Client -Repository PSGallery -Force -Scope CurrentUser
+            Repair-WinGetPackageManager -AllUsers -Force
+          }
+          $folder = 'manifests/a/AKStudio/KafDesk/0.6.7'
+          winget validate --manifest $folder
+          if ($LASTEXITCODE) { throw 'manifest validation failed' }
+          winget settings --enable LocalManifestFiles
+          if ($LASTEXITCODE) { throw 'local manifests unavailable' }
+          $arch = '${{ matrix.arch }}'
+          $name = "KafDesk-0.6.6-$arch-setup.exe"
+          $url = 'https://github.com/kafdesk/releases/releases/download/v0.6.6'
+          curl.exe -fsSL "$url/$name" -o "$env:TEMP/$name"
+          $sums = curl.exe -fsSL "$url/SHA256SUMS"
+          $hash = (Get-FileHash "$env:TEMP/$name").Hash
+          if (!($sums -match "^$hash\s+\*?$([regex]::Escape($name))$")) { throw 'baseline installer hash mismatch' }
+          $p = Start-Process "$env:TEMP/$name" -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode) { throw "baseline install failed $($p.ExitCode)" }
+          $reg = 'HKLM:/Software/Microsoft/Windows/CurrentVersion/Uninstall/AKStudioKafDesk'
+          function CheckVersion($version) {
+            $app = Get-ItemProperty $reg
+            if ($app.DisplayVersion -ne $version -or $app.Publisher -ne 'AKStudio') { throw "Unexpected app registration: $($app.DisplayVersion)" }
+          }
+          CheckVersion '0.6.6'
+          $dir = Join-Path $env:APPDATA KafDesk
+          New-Item $dir -ItemType Directory -Force | Out-Null
+          $profile = Join-Path $dir profiles.json
+          Set-Content $profile '[{"id":"qa","name":"QA","bootstrap":["localhost:9092"]}]'
+          $before = (Get-FileHash $profile).Hash
+          winget install --manifest $folder --architecture $arch --silent --disable-interactivity --accept-package-agreements --accept-source-agreements
+          if ($LASTEXITCODE) { throw "upgrade failed $LASTEXITCODE" }
+          CheckVersion '0.6.7'
+          if ((Get-FileHash $profile).Hash -ne $before) { throw 'profile changed' }
+          winget uninstall --product-code AKStudioKafDesk --silent --disable-interactivity
+          if ($LASTEXITCODE -or (Test-Path $reg)) { throw 'uninstall failed' }
